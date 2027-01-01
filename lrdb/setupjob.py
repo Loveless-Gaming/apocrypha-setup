@@ -1,6 +1,6 @@
 """Everything the "Apocrypha Setup" app does, without the window: find MO2 installs, download the published stock pack,
 build the user's overlay, and hand it to the site over a one-shot localhost server. Reads the LoreRim folder only."""
-import os, re, json, gzip, ssl, string, time, threading, urllib.request, urllib.error, http.server, socket, concurrent.futures as cf
+import os, re, json, gzip, string, time, threading, urllib.request, urllib.error, http.server, socket, concurrent.futures as cf
 
 from .profile import Profile
 from .build import DB
@@ -9,7 +9,7 @@ from .emit import diff, write_overlay
 from .builderdata import BuilderData
 from .alchemy import ingredients, effects
 
-APP_VERSION = (1, 5, 2)
+APP_VERSION = (1, 5, 3)
 UA = {"User-Agent": "Apocrypha-Setup/%d.%d.%d" % APP_VERSION, "Accept-Encoding": "gzip"}
 
 
@@ -89,35 +89,52 @@ def _get(url, timeout=60, tries=5):
 
 
 def reachable_site(site, log=print):
-    """The site address to use. GitHub Pages serves our custom domain over plain HTTP until it issues the HTTPS
-    certificate, and before that https:// fails certificate checks (hostname mismatch). On that one error only,
-    fall back to http:// for the same host; everything else is raised as usual. The data is public, read-only JSON."""
+    """The site address to use, after checking that it answers. A certificate error is raised like any other: since 1.5.3
+    there is no plain-http fallback (the 2026-12 one let anyone on the network path feed fake data; 2026-12-31 audit, P0-1).
+    Only an address given as http:// on purpose (--site, for a test server on this PC) is used as it is."""
     site = site.rstrip("/")
     if not site.startswith("https://"):
         return site
+    _get(site + "/data/current.json", timeout=20, tries=2)
+    return site
+
+
+PACK = re.compile(r"lorerim-\d+(?:\.\d+){0,5}", re.A)    # what build_db.py names a pack: "lorerim-" + the LoreRim version
+MAX_BUCKETS = 1024                                    # a pack has 128 (emit.BUCKETS); far more means a broken or hostile meta.json
+
+
+def _inside(root, path):
+    """True when path is root itself or in it, after resolving "..", links and drive letters."""
+    root, path = os.path.realpath(root), os.path.realpath(path)
     try:
-        _get(site + "/data/current.json", timeout=20, tries=2)
-        return site
-    except urllib.error.URLError as e:
-        if isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError):
-            alt = "http://" + site[len("https://"):]
-            log("HTTPS isn't ready on %s yet; using %s" % (site, alt))
-            return alt
-        raise
+        return os.path.commonpath([root, path]) == root
+    except ValueError:      # another drive
+        return False
 
 
 def fetch_base(site, cache_root, log=print):
     """Download (or reuse) the published stock pack. Returns its local folder."""
     site = site.rstrip("/")
     cur = json.loads(_get(site + "/data/current.json"))
-    pack_url = site + "/data/" + cur["pack"]
+    pack = cur.get("pack") if isinstance(cur, dict) else None
+    if not isinstance(pack, str) or not PACK.fullmatch(pack):
+        raise ValueError("The site's data/current.json names no valid data pack (%r). Nothing was downloaded." % (pack,))
+    pack_url = site + "/data/" + pack
     meta_raw = _get(pack_url + "/meta.json")
     meta = json.loads(meta_raw)
     need = tuple(int(x) for x in str(meta.get("min_app", "0")).split("."))
     if need > APP_VERSION:
         raise RuntimeError("This Apocrypha Setup is too old for the current data (needs %s or newer). Download the latest one from %s/setup"
                            % (meta["min_app"], site))
-    d = os.path.join(cache_root, cur["pack"] + "-" + re.sub(r"\D", "", meta["built"]))
+    buckets = meta.get("buckets")
+    if type(buckets) is not int or not 1 <= buckets <= MAX_BUCKETS:
+        raise ValueError("The site's meta.json for %s gives %r data files; expected 1 to %d. Nothing was downloaded." % (pack, buckets, MAX_BUCKETS))
+    built = re.sub(r"\D", "", str(meta.get("built", "")))
+    if not built:
+        raise ValueError("The site's meta.json for %s has no build time. Nothing was downloaded." % pack)
+    d = os.path.join(cache_root, pack + "-" + built)
+    if not _inside(cache_root, d) or os.path.realpath(d) == os.path.realpath(cache_root):
+        raise ValueError("Refusing to write outside %s" % cache_root)
     done = os.path.join(d, ".complete")
     if os.path.isfile(done):
         log("Using the stock LoreRim %s data downloaded earlier." % meta["version"])
@@ -131,7 +148,7 @@ def fetch_base(site, cache_root, log=print):
         pass
     if meta.get("builder"):
         open(os.path.join(d, "builder.json"), "wb").write(_get(pack_url + "/builder.json"))
-    jobs = [("d", b) for b in range(meta["buckets"])] + ([("t", b) for b in range(meta["buckets"])] if meta.get("book_text", "none") != "none" else [])
+    jobs = [("d", b) for b in range(buckets)] + ([("t", b) for b in range(buckets)] if meta.get("book_text", "none") != "none" else [])
     log("Downloading the stock LoreRim %s data (%d files)…" % (meta["version"], len(jobs)))
 
     def one(job):

@@ -1,7 +1,7 @@
 """Apocrypha Setup: one window that turns your Mod Organizer profile into an Apocrypha setup and opens the site with it.
 Only reads your LoreRim folder. Run: py setup_app.py  (packaged as "Apocrypha-Setup.exe")"""
 import urllib.error
-import os, sys, re, threading, queue, webbrowser, traceback
+import os, sys, re, ssl, threading, queue, webbrowser, traceback
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
@@ -18,7 +18,7 @@ for i, a in enumerate(sys.argv):
 SITE = SITE.rstrip("/")
 AUTO, NO_BROWSER = "--auto" in sys.argv, "--no-browser" in sys.argv     # test switches
 OUT_ARG = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
-ORIGINS = {SITE, SITE.replace("https://", "http://"), DEFAULT_SITE, OLD_SITE, "http://localhost:8765", "http://localhost:5178", "http://127.0.0.1:8765"}
+ORIGINS = {SITE, DEFAULT_SITE, OLD_SITE, "http://localhost:8765", "http://localhost:5178", "http://127.0.0.1:8765"}
 APPDATA = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "Apocrypha")
 OUTDIR = OUT_ARG or os.path.join(os.path.expanduser("~"), "Documents", "Apocrypha")
 os.makedirs(APPDATA, exist_ok=True)
@@ -177,6 +177,9 @@ class App:
             # HTTPError is a URLError too: only server errors and dropped connections mean "try again later"
             if (e.code >= 500) if isinstance(e, urllib.error.HTTPError) else isinstance(e, (urllib.error.URLError, TimeoutError, ConnectionError)):
                 msg = ("Couldn't reach %s (%s). The site may be updating: wait a minute and click the button again." % (SITE, e))
+            if isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError):      # no plain-http fallback since 1.5.3
+                msg = ("%s's certificate couldn't be checked, so nothing was downloaded. Something on your network may be intercepting the "
+                       "connection (public Wi-Fi, a proxy or antivirus). Try again from another network. (%s)" % (SITE, e.reason))
             self.log("Stopped: " + msg)
             self.log("Details: " + LOGFILE)
             self.q.put(("error", msg))
