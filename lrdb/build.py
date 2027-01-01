@@ -56,6 +56,7 @@ class DB:
         self.recs = {}          # key -> Rec (winner, with chain)
         self.refs = {}          # ref key -> (base key, cell key, plugin idx) ; None if deleted
         self.cell_wrld = {}
+        self.skipped = []       # keys (as keystr) of records a reader couldn't parse: entities.py, Builder.build
 
     # ---------- pass 1: walk ----------
     def walk(self):

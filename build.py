@@ -14,8 +14,8 @@ TOP = 'Apocrypha Setup'
 README = """Apocrypha Setup %s
 
 Unzip the whole folder, then run Apocrypha-Setup.exe. The other files have to stay next to it.
-It only reads your LoreRim folder. Nothing in it is changed and nothing is uploaded.
-Your setup is saved in Documents\\Apocrypha and opened on https://apocrypha.guide/setup
+It looks for LoreRim on this PC's own drives (not network or removable ones) and only reads it. Nothing in it is changed and nothing is uploaded.
+The stock data it downloads is kept in %%LOCALAPPDATA%%\\Apocrypha. Your setup is saved in Documents\\Apocrypha and opened on https://apocrypha.guide/setup
 Windows may say the publisher is unknown, because the program isn't signed.
 
 Free software under the GNU GPL, version 3 (LICENSE.txt). The source code and how to compile it:

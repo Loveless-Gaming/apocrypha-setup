@@ -162,8 +162,9 @@ def _strip(e, modnames):
     return x
 
 
-def diff(base_dir, user_builder, user_profile, stock_mods, name, log=print, user_bdata=None):
-    """Compare a user build against the published stock pack; return the overlay object."""
+def diff(base_dir, user_builder, user_profile, stock_mods, name, log=print, user_bdata=None, unparsed=None):
+    """Compare a user build against the published stock pack; return the overlay object. unparsed: keys the reader couldn't parse;
+    stock ones among them go in "unparsed", not in "removed" (2026-12-31 audit, P1-2)."""
     bmeta = json.load(open(os.path.join(base_dir, "meta.json"), encoding="utf-8"))
     bmods = [m["f"] for m in bmeta["mods"]]
     base = {}
@@ -202,9 +203,10 @@ def diff(base_dir, user_builder, user_profile, stock_mods, name, log=print, user
                 ue["_diff"] = fields
                 ue["_by"] = sorted({m for p, m in ue["chain"]} - {m for p, m in be["chain"]})
                 changed[k] = ue
+    skip, unread = set(unparsed or ()), []
     for k in base:
         if k not in uent:
-            removed.append(k)
+            (unread if k in skip else removed).append(k)
     warn = None
     if base and len(removed) > 0.1 * len(base):
         warn = ("%d of the %d stock entries are missing from this profile. It may be a different LoreRim version than %s, "
@@ -214,15 +216,15 @@ def diff(base_dir, user_builder, user_profile, stock_mods, name, log=print, user
     plugins = [[pl.name, user_profile.prefix[pl.lname], pl.mod] for pl in user_profile.plugins]
     ov = {"format": 1, "name": name, "base": {"id": bmeta["id"], "version": bmeta["version"], "built": bmeta["built"]},
           "built": time.strftime("%Y-%m-%d %H:%M"), "plugins": plugins, "mods": umods_tab, "your_mods": [m["f"] for m in your_mods],
-          "added": added, "changed": changed, "removed": removed, "more": more, "warn": warn,
+          "added": added, "changed": changed, "removed": removed, "unparsed": unread, "more": more, "warn": warn,
           "rows": {k: row(dict(e, add=umods.index(e["add"]))) for k, e in {**added, **changed}.items()}}
     bpath = os.path.join(base_dir, "builder.json")
     if user_bdata is not None and os.path.isfile(bpath):
         ov["bd"] = diff_builder(json.load(open(bpath, encoding="utf-8")), user_bdata)
         log("builder data: " + ", ".join("%s %d" % (sec, len(d["set"]) + len(d["del"])) for sec, d in ov["bd"].items() if isinstance(d, dict)))
     # rows carry the user mod index (into ov["mods"])
-    log("overlay %s: %d added, %d changed, %d with extra sources, %d removed; %d of your mods"
-        % (name, len(added), len(changed), len(more), len(removed), len(your_mods)))
+    log("overlay %s: %d added, %d changed, %d with extra sources, %d removed, %d unreadable; %d of your mods"
+        % (name, len(added), len(changed), len(more), len(removed), len(unread), len(your_mods)))
     return ov
 
 

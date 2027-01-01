@@ -234,6 +234,7 @@ class Builder:
                 e = f(r)
             except (struct.error, IndexError, ValueError, KeyError) as ex:
                 db.log("skip %s %s: %s" % (r.type, db.keystr(k), ex))
+                db.skipped.append(db.keystr(k))
                 continue
             if e:
                 self.ent[k] = e

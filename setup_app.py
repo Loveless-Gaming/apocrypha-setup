@@ -1,5 +1,5 @@
 """Apocrypha Setup: one window that turns your Mod Organizer profile into an Apocrypha setup and opens the site with it.
-Only reads your LoreRim folder. Run: py setup_app.py  (packaged as "Apocrypha-Setup.exe")"""
+Looks for LoreRim on this PC's own drives and only reads it; writes its download cache and your setup file. Run: py setup_app.py  (packaged as "Apocrypha-Setup.exe")"""
 import urllib.error
 import os, sys, re, ssl, threading, queue, webbrowser, traceback
 import tkinter as tk
@@ -48,7 +48,7 @@ class App:
         f.pack(fill="both", expand=True)
         ttk.Label(f, text="Apocrypha Setup", style="H.TLabel").grid(row=0, column=0, columnspan=3, sticky="w")
         ttk.Label(f, text="Marks the mods you added and uses your load order for console IDs on Apocrypha.\n"
-                          "Only reads your LoreRim folder; nothing is changed or uploaded.", wraplength=560, style="Muted.TLabel").grid(
+                          "Looks for LoreRim on this PC's own drives and only reads it; nothing in it is changed and nothing is uploaded.", wraplength=560, style="Muted.TLabel").grid(
             row=1, column=0, columnspan=3, sticky="w", pady=(2, 12))
 
         ttk.Label(f, text="LoreRim folder").grid(row=2, column=0, sticky="w")

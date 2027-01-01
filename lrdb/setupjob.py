@@ -1,6 +1,7 @@
 """Everything the "Apocrypha Setup" app does, without the window: find MO2 installs, download the published stock pack,
-build the user's overlay, and hand it to the site over a one-shot localhost server. Reads the LoreRim folder only."""
-import os, re, json, gzip, string, time, threading, urllib.request, urllib.error, http.server, socket, concurrent.futures as cf
+build the user's overlay, and hand it to the site over a one-shot localhost server. Looks for MO2 folders on the PC's own drives,
+reads the LoreRim folder it builds from, and writes only its cache (%LOCALAPPDATA%\\Apocrypha) and the setup file (Documents\\Apocrypha)."""
+import os, re, json, glob, gzip, string, ctypes, time, threading, urllib.request, urllib.error, http.server, socket, concurrent.futures as cf
 
 from .profile import Profile
 from .build import DB
@@ -9,7 +10,7 @@ from .emit import diff, write_overlay
 from .builderdata import BuilderData
 from .alchemy import ingredients, effects
 
-APP_VERSION = (1, 5, 3)
+APP_VERSION = (1, 5, 4)
 UA = {"User-Agent": "Apocrypha-Setup/%d.%d.%d" % APP_VERSION, "Accept-Encoding": "gzip"}
 
 
@@ -23,10 +24,22 @@ def looks_lorerim(root):
         any(n.lower().startswith("lorerim") for n in os.listdir(os.path.join(root, "mods"))[:4000])
 
 
+DRIVE_FIXED = 3
+
+
+def _drive_type(d):
+    """Windows' kind of drive: 3 is a drive of this PC (not network, removable or optical)."""
+    try:
+        return ctypes.windll.kernel32.GetDriveTypeW(d)
+    except (AttributeError, OSError):
+        return DRIVE_FIXED
+
+
 def find_installs(max_depth=2):
-    """MO2 folders that look like LoreRim, on every fixed drive (top two folder levels) plus common spots."""
+    """MO2 folders that look like LoreRim, on the PC's own (fixed) drives, top two folder levels. Network and removable drives are
+    left alone (2026-12-31 audit, P1-8)."""
     found = []
-    drives = [d + ":\\" for d in string.ascii_uppercase if os.path.isdir(d + ":\\")]
+    drives = [d + ":\\" for d in string.ascii_uppercase if os.path.isdir(d + ":\\") and _drive_type(d + ":\\") == DRIVE_FIXED]
     for d in drives:
         level = [d]
         for _ in range(max_depth):
@@ -53,6 +66,23 @@ def find_installs(max_depth=2):
                         nxt.append(p)
             level = nxt
     return found
+
+
+def lorerim_version(root):
+    """The LoreRim version Wabbajack installed here (its <name>.compiler_settings), or None. Goes into the setup file, so the site can
+    say when the install and the data it shows are different versions (2026-12-31 audit, P1-3).
+    Several such files ship with the list, some old (C:\\LoreRim has a Default.compiler_settings saying 1.5.7 next to LoreRim's 5.0.4.8):
+    the one named LoreRim.compiler_settings wins, otherwise the newest LoreRim version among them."""
+    found = []
+    for f in glob.glob(os.path.join(root, "*.compiler_settings")):
+        try:
+            s = json.load(open(f, encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        v = s.get("Version") if isinstance(s, dict) and str(s.get("ModListName", "")).lower() == "lorerim" else None
+        if isinstance(v, str) and re.fullmatch(r"\d{1,4}(\.\d{1,6}){0,4}", v):
+            found.append((os.path.basename(f).lower() == "lorerim.compiler_settings", tuple(map(int, v.split("."))), v))
+    return max(found)[2] if found else None
 
 
 def profiles(root):
@@ -142,10 +172,13 @@ def fetch_base(site, cache_root, log=print):
     for sub in ("d", "t"):
         os.makedirs(os.path.join(d, sub), exist_ok=True)
     open(os.path.join(d, "meta.json"), "wb").write(meta_raw)
+    # without it every stock mod reads as one of yours: a failure leaves the pack incomplete, so the next run fetches it again (audit P1-2)
     try:
         open(os.path.join(d, "stockmods.json"), "wb").write(_get(pack_url + "/stockmods.json"))
-    except Exception:
-        pass
+        mods_ok = True
+    except Exception as e:
+        log("Note: the list of stock mods couldn't be downloaded (%s); it is tried again next time." % e)
+        mods_ok = False
     if meta.get("builder"):
         open(os.path.join(d, "builder.json"), "wb").write(_get(pack_url + "/builder.json"))
     jobs = [("d", b) for b in range(buckets)] + ([("t", b) for b in range(buckets)] if meta.get("book_text", "none") != "none" else [])
@@ -165,7 +198,8 @@ def fetch_base(site, cache_root, log=print):
         for i, _ in enumerate(ex.map(one, jobs), 1):
             if i % 32 == 0:
                 log("  %d / %d" % (i, len(jobs)))
-    open(done, "w").write(time.strftime("%Y-%m-%d %H:%M"))
+    if mods_ok:
+        open(done, "w").write(time.strftime("%Y-%m-%d %H:%M"))
     return d
 
 
@@ -181,11 +215,18 @@ def make_overlay(root, profile, name, base_dir, out_path, log=print):
     db.walk()
     b = Builder(db)
     b.build()
+    # records the reader couldn't parse: not "removed by your setup", and counted (2026-12-31 audit, P1-2)
+    unparsed = sorted(set(getattr(db, "skipped", [])))
+    if unparsed:
+        log("Note: %d records could not be read, e.g. %s. They are left out, not shown as removed." % (len(unparsed), ", ".join(unparsed[:3])))
     sm = os.path.join(base_dir, "stockmods.json")
     stock_mods = {f: {} for f in json.load(open(sm, encoding="utf-8"))} if os.path.isfile(sm) else {}
     bd = BuilderData(db).build(json.load(open(os.path.join(base_dir, "meta.json"), encoding="utf-8"))["id"]) \
         if os.path.isfile(os.path.join(base_dir, "builder.json")) else None
-    ov = diff(base_dir, b, prof, stock_mods, name, log=log, user_bdata=bd)
+    ov = diff(base_dir, b, prof, stock_mods, name, log=log, user_bdata=bd, unparsed=unparsed)
+    version = lorerim_version(root)
+    if version:
+        ov["lorerim"] = version
     # every alchemy ingredient of this load order; the site compares it with stock alchemy.json (site/src/alchemy.js, withSetup)
     x = BuilderData(db)
     items = ingredients(db, x)
